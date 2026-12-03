@@ -3,7 +3,7 @@ services:
     name: invoice-chaser-api
     runtime: go
     region: ohio
-    plan: 0.5c-512mb
+    plan: free
     rootDir: invoice-chaser/backend
     buildCommand: go build -trimpath -o invoice-chaser ./cmd/server
     startCommand: ./invoice-chaser
@@ -26,7 +26,7 @@ services:
     name: invoice-chaser-web
     runtime: node
     region: ohio
-    plan: 0.5c-512mb
+    plan: free
     rootDir: invoice-chaser/frontend
     buildCommand: npm ci && npm run build
     startCommand: npm run start
