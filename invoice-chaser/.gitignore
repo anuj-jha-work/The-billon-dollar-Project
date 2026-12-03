@@ -4,5 +4,6 @@
 frontend/.env.local
 node_modules/
 .next/
+.next-before-build-*/
 dist/
 coverage/
