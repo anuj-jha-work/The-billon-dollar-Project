@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { SignInButton, SignedIn, SignedOut } from "@clerk/nextjs";
+import { SignInButton, Show } from "@clerk/nextjs";
 import { useState } from "react";
 
 export default function LandingPage() {
@@ -17,14 +17,14 @@ export default function LandingPage() {
         </Link>
         <div className="landing-nav-actions">
           <Link className="nav-link" href="/dashboard">Product</Link>
-          <SignedIn>
+          <Show when="signed-in">
             <Link className="button button-primary" href="/dashboard">Open dashboard</Link>
-          </SignedIn>
-          <SignedOut>
+          </Show>
+          <Show when="signed-out">
             <SignInButton mode="modal">
               <button className="button button-primary">Start free</button>
             </SignInButton>
-          </SignedOut>
+          </Show>
         </div>
       </header>
 
@@ -37,14 +37,14 @@ export default function LandingPage() {
             from a CSV, and stop reminders as soon as a payment is recorded.
           </p>
           <div className="hero-actions">
-            <SignedOut>
+            <Show when="signed-out">
               <SignInButton mode="modal">
                 <button className="button button-primary">Start your free trial</button>
               </SignInButton>
-            </SignedOut>
-            <SignedIn>
+            </Show>
+            <Show when="signed-in">
               <Link className="button button-primary" href="/dashboard">Open dashboard</Link>
-            </SignedIn>
+            </Show>
             <a className="muted" href="#how-it-works">See how it works</a>
           </div>
           <p className="muted" style={{ marginTop: 16 }}>14-day trial · No card required</p>
