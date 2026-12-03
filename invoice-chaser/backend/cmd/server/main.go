@@ -1,0 +1,98 @@
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"invoice-chaser/internal/api"
+	"invoice-chaser/internal/config"
+	"invoice-chaser/internal/mailer"
+	"invoice-chaser/internal/worker"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func main() {
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	db, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("create database pool: %v", err)
+	}
+	defer db.Close()
+	if err := db.Ping(ctx); err != nil {
+		log.Fatalf("connect to database: %v", err)
+	}
+
+	reminderStore, err := worker.NewPostgresStore(cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("create reminder store: %v", err)
+	}
+	defer reminderStore.Close()
+
+	server := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           api.NewRouter(cfg, db, reminderStore),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	if cfg.ResendAPIKey != "" && cfg.ResendFromEmail != "" {
+		scheduler := worker.NewScheduler(reminderStore, mailer.NewResend(cfg.ResendAPIKey, cfg.ResendFromEmail))
+		go runScheduler(ctx, scheduler)
+	}
+
+	serverErrors := make(chan error, 1)
+	go func() {
+		log.Printf("server listening on %s", server.Addr)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			serverErrors <- err
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+	case err := <-serverErrors:
+		log.Printf("http server failed: %v", err)
+		stop()
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		log.Printf("shutdown server: %v", err)
+	}
+}
+
+func runScheduler(ctx context.Context, scheduler *worker.Scheduler) {
+	run := func() {
+		sent, err := scheduler.RunOnce(ctx)
+		if err != nil {
+			log.Printf("reminder worker failed: %v", err)
+			return
+		}
+		if sent > 0 {
+			log.Printf("sent %d invoice reminders", sent)
+		}
+	}
+	run()
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
+}
