@@ -2,7 +2,7 @@ services:
   - type: web
     name: invoice-chaser-api
     runtime: go
-    region: singapore
+    region: ohio
     plan: 0.5c-512mb
     rootDir: invoice-chaser/backend
     buildCommand: go build -trimpath -o invoice-chaser ./cmd/server
@@ -25,7 +25,7 @@ services:
   - type: web
     name: invoice-chaser-web
     runtime: node
-    region: singapore
+    region: ohio
     plan: 0.5c-512mb
     rootDir: invoice-chaser/frontend
     buildCommand: npm ci && npm run build
