@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log"
 	"net/http"
+	"net/mail"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,6 +21,9 @@ import (
 )
 
 func main() {
+	runRemindersOnce := flag.Bool("run-reminders-once", false, "process one reminder batch and exit")
+	flag.Parse()
+
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatal(err)
@@ -25,6 +31,25 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if *runRemindersOnce {
+		from, err := mail.ParseAddress(cfg.ResendFromEmail)
+		if err != nil || cfg.ResendAPIKey == "" || strings.HasSuffix(strings.ToLower(from.Address), "@resend.dev") {
+			log.Fatal("one-shot reminders require a Resend API key and a verified custom From identity")
+		}
+		store, err := worker.NewPostgresStore(cfg.DatabaseURL)
+		if err != nil {
+			log.Fatalf("create reminder store: %v", err)
+		}
+		defer store.Close()
+		scheduler := worker.NewScheduler(store, mailer.NewResend(cfg.ResendAPIKey, cfg.ResendFromEmail))
+		sent, err := scheduler.RunOnce(ctx)
+		if err != nil {
+			log.Fatalf("reminder run failed: %v", err)
+		}
+		log.Printf("reminder run complete, accepted by provider: %d", sent)
+		return
+	}
 
 	db, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -47,7 +72,7 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	if cfg.ResendAPIKey != "" && cfg.ResendFromEmail != "" {
+	if os.Getenv("REMINDER_TICKER_DISABLED") != "true" && cfg.ResendAPIKey != "" && cfg.ResendFromEmail != "" {
 		scheduler := worker.NewScheduler(reminderStore, mailer.NewResend(cfg.ResendAPIKey, cfg.ResendFromEmail))
 		go runScheduler(ctx, scheduler)
 	}

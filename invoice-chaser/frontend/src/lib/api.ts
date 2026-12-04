@@ -17,6 +17,7 @@ export interface Invoice {
   status: InvoiceStatus;
   paid_at?: string;
   next_reminder_at?: string;
+  has_failed_reminder: boolean;
 }
 
 export interface DashboardSummary {
@@ -51,8 +52,6 @@ interface APIError {
   };
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
-
 export async function apiFetch<T>(
   path: string,
   token: string | null,
@@ -66,7 +65,7 @@ export async function apiFetch<T>(
   if (!(init.body instanceof FormData) && init.body !== undefined) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await fetch(path, {
     ...init,
     headers,
     cache: "no-store",

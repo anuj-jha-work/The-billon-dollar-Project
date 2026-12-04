@@ -41,7 +41,9 @@ SELECT i.id::text, i.client_name, i.client_email, i.invoice_number,
        i.amount_cents, i.currency, i.due_date, i.payment_url, i.status,
        i.paid_at,
        (SELECT MIN(rl.scheduled_for) FROM reminder_logs rl
-        WHERE rl.invoice_id = i.id AND rl.status = 'QUEUED') AS next_reminder_at
+        WHERE rl.invoice_id = i.id AND rl.status = 'QUEUED') AS next_reminder_at,
+       EXISTS (SELECT 1 FROM reminder_logs rl
+               WHERE rl.invoice_id = i.id AND rl.status = 'FAILED')
 FROM invoices i
 WHERE i.user_id = $1
   AND ($2 = '' OR i.status::text = $2)
@@ -55,17 +57,18 @@ LIMIT $4 OFFSET $5`, userIDFromContext(r.Context()), status, search, pageSize, (
 	defer rows.Close()
 
 	type invoiceResponse struct {
-		ID             string     `json:"id"`
-		ClientName     string     `json:"client_name"`
-		ClientEmail    string     `json:"client_email"`
-		InvoiceNumber  string     `json:"invoice_number"`
-		AmountCents    int64      `json:"amount_cents"`
-		Currency       string     `json:"currency"`
-		DueDate        time.Time  `json:"due_date"`
-		PaymentURL     string     `json:"payment_url"`
-		Status         string     `json:"status"`
-		PaidAt         *time.Time `json:"paid_at,omitempty"`
-		NextReminderAt *time.Time `json:"next_reminder_at,omitempty"`
+		ID                string     `json:"id"`
+		ClientName        string     `json:"client_name"`
+		ClientEmail       string     `json:"client_email"`
+		InvoiceNumber     string     `json:"invoice_number"`
+		AmountCents       int64      `json:"amount_cents"`
+		Currency          string     `json:"currency"`
+		DueDate           time.Time  `json:"due_date"`
+		PaymentURL        string     `json:"payment_url"`
+		Status            string     `json:"status"`
+		PaidAt            *time.Time `json:"paid_at,omitempty"`
+		NextReminderAt    *time.Time `json:"next_reminder_at,omitempty"`
+		HasFailedReminder bool       `json:"has_failed_reminder"`
 	}
 	invoices := make([]invoiceResponse, 0)
 	for rows.Next() {
@@ -74,7 +77,7 @@ LIMIT $4 OFFSET $5`, userIDFromContext(r.Context()), status, search, pageSize, (
 			&invoice.ID, &invoice.ClientName, &invoice.ClientEmail,
 			&invoice.InvoiceNumber, &invoice.AmountCents, &invoice.Currency,
 			&invoice.DueDate, &invoice.PaymentURL, &invoice.Status,
-			&invoice.PaidAt, &invoice.NextReminderAt,
+			&invoice.PaidAt, &invoice.NextReminderAt, &invoice.HasFailedReminder,
 		); err != nil {
 			writeError(w, http.StatusInternalServerError, "invoices_failed", "Unable to read invoice data.")
 			return

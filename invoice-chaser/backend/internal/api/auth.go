@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type clerkClaims struct {
@@ -194,6 +196,12 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 		}
 		userID, err := s.getOrCreateUser(r.Context(), claims)
 		if err != nil {
+			var databaseError *pgconn.PgError
+			if errors.As(err, &databaseError) {
+				log.Printf("account provisioning failed: PostgreSQL SQLSTATE=%s", databaseError.Code)
+			} else {
+				log.Printf("account provisioning failed: error type=%T", err)
+			}
 			writeError(w, http.StatusInternalServerError, "user_lookup_failed", "Unable to load your account.")
 			return
 		}
@@ -241,6 +249,7 @@ func (s *Server) fetchClerkEmail(ctx context.Context, clerkUserID string) (strin
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		log.Printf("Clerk account lookup failed: HTTP %d", response.StatusCode)
 		return "", fmt.Errorf("clerk user endpoint returned status %d", response.StatusCode)
 	}
 

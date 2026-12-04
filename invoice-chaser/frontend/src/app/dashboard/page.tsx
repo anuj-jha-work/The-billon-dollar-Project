@@ -176,7 +176,12 @@ export default function DashboardPage() {
                     <td className="numeric">{formatMoney(invoice.amount_cents, invoice.currency.trim())}</td>
                     <td className="numeric">{invoice.due_date.slice(0, 10)}</td>
                     <td><span className={`status ${invoice.status === "OVERDUE" ? "status-overdue" : invoice.status === "PAID" ? "status-paid" : ""}`}>{invoice.status}</span></td>
-                    <td className="numeric">{invoice.next_reminder_at ? new Date(invoice.next_reminder_at).toLocaleString() : "—"}</td>
+                    <td>
+                      <div className="numeric">{invoice.next_reminder_at ? new Date(invoice.next_reminder_at).toLocaleString() : "—"}</div>
+                      {invoice.has_failed_reminder && (
+                        <small>Reminder needs review. Check the email provider before resending.</small>
+                      )}
+                    </td>
                     <td>
                       <div className="row-actions">
                         {invoice.status !== "PAID" && invoice.status !== "CANCELLED" && (

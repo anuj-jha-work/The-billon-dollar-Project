@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -32,12 +33,15 @@ type Reminder struct {
 type Store interface {
 	ClaimDue(context.Context) ([]Reminder, error)
 	PrepareSend(context.Context, string) (bool, error)
+	DeferForDailyBudget(context.Context, []string) error
 	MarkSent(context.Context, string, string) error
-	MarkFailed(context.Context, string, int, string) error
+	MarkFailed(context.Context, string, int, string, bool) error
 	CancelReminder(context.Context, string) error
 	MarkPaid(context.Context, string) error
 	ScheduleInvoice(context.Context, string) (int, error)
 }
+
+var errDailyBudgetExhausted = errors.New("daily reminder sending budget exhausted")
 
 type MailSender interface {
 	Send(context.Context, string, string, string, string) (string, error)
@@ -53,16 +57,26 @@ func NewScheduler(store Store, mailer MailSender) *Scheduler {
 }
 
 func (s *Scheduler) RunOnce(ctx context.Context) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+	defer cancel()
+
 	reminders, err := s.store.ClaimDue(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("claim due reminders: %w", err)
 	}
 
 	sent := 0
-	for _, reminder := range reminders {
+	for index, reminder := range reminders {
 		canSend, err := s.store.PrepareSend(ctx, reminder.InvoiceID)
+		if errors.Is(err, errDailyBudgetExhausted) {
+			logIDs := make([]string, 0, len(reminders)-index)
+			for _, deferred := range reminders[index:] {
+				logIDs = append(logIDs, deferred.LogID)
+			}
+			return sent, s.store.DeferForDailyBudget(ctx, logIDs)
+		}
 		if err != nil {
-			if err := s.store.MarkFailed(ctx, reminder.LogID, reminder.AttemptCount, err.Error()); err != nil {
+			if err := s.store.MarkFailed(ctx, reminder.LogID, reminder.AttemptCount, "Could not check invoice status.", true); err != nil {
 				return sent, fmt.Errorf("mark overdue guard failure: %w", err)
 			}
 			continue
@@ -87,11 +101,9 @@ func (s *Scheduler) RunOnce(ctx context.Context) (int, error) {
 
 		messageID, sendErr := s.mailer.Send(ctx, reminder.ClientEmail, reminder.ReplyToEmail, subject, body)
 		if sendErr != nil {
-			if reminder.AttemptCount < 3 {
-				if err := s.store.MarkFailed(ctx, reminder.LogID, reminder.AttemptCount, sendErr.Error()); err != nil {
-					return sent, fmt.Errorf("queue reminder retry: %w", err)
-				}
-			} else if err := s.store.MarkFailed(ctx, reminder.LogID, reminder.AttemptCount, sendErr.Error()); err != nil {
+			var responseError interface{ Retryable() bool }
+			retry := errors.As(sendErr, &responseError) && responseError.Retryable()
+			if err := s.store.MarkFailed(ctx, reminder.LogID, reminder.AttemptCount, sendErr.Error(), retry); err != nil {
 				return sent, fmt.Errorf("mark reminder failed: %w", err)
 			}
 			continue
@@ -133,6 +145,15 @@ func (s *PostgresStore) ClaimDue(ctx context.Context) ([]Reminder, error) {
 	}
 	defer tx.Rollback(ctx)
 
+	// A previous attempt may have reached the provider before its process stopped.
+	// Surface uncertain delivery for review instead of automatically sending again.
+	if _, err := tx.Exec(ctx, `
+UPDATE reminder_logs
+SET status = 'FAILED', error_message = 'Delivery unknown after worker interruption.', updated_at = NOW()
+WHERE status = 'PROCESSING' AND updated_at <= NOW() - INTERVAL '30 minutes'`); err != nil {
+		return nil, fmt.Errorf("recover interrupted reminders: %w", err)
+	}
+
 	rows, err := tx.Query(ctx, `
 WITH claimed AS (
     SELECT rl.id
@@ -143,6 +164,10 @@ WITH claimed AS (
       AND rl.scheduled_for <= NOW()
       AND i.status IN ('PENDING', 'OVERDUE')
       AND (u.plan != 'TRIAL' OR u.trial_ends_at > NOW())
+      AND NOT EXISTS (
+          SELECT 1 FROM reminder_daily_budget
+          WHERE utc_day = (statement_timestamp() AT TIME ZONE 'UTC')::date AND attempts >= 90
+      )
     ORDER BY rl.scheduled_for ASC
     LIMIT 50
     FOR UPDATE OF rl SKIP LOCKED
@@ -214,10 +239,38 @@ WHERE id = $1 AND due_date < CURRENT_DATE`, invoiceID); err != nil {
 			return false, fmt.Errorf("flip invoice overdue: %w", err)
 		}
 	}
+	// Count the attempt before contacting Resend. A crash can leave delivery uncertain.
+	tag, err := tx.Exec(ctx, `
+INSERT INTO reminder_daily_budget (utc_day, attempts)
+VALUES ((clock_timestamp() AT TIME ZONE 'UTC')::date, 1)
+ON CONFLICT (utc_day) DO UPDATE
+SET attempts = reminder_daily_budget.attempts + 1
+WHERE reminder_daily_budget.attempts < 90`)
+	if err != nil {
+		return false, fmt.Errorf("reserve reminder sending budget: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return false, fmt.Errorf("commit pre-send guard: %w", err)
 	}
+	if tag.RowsAffected() == 0 {
+		return false, errDailyBudgetExhausted
+	}
 	return true, nil
+}
+
+func (s *PostgresStore) DeferForDailyBudget(ctx context.Context, logIDs []string) error {
+	_, err := s.pool.Exec(ctx, `
+UPDATE reminder_logs AS rl
+SET status = CASE WHEN i.status IN ('PENDING', 'OVERDUE')
+                  THEN 'QUEUED'::reminder_status ELSE 'CANCELLED'::reminder_status END,
+    attempt_count = rl.attempt_count - 1,
+    updated_at = NOW()
+FROM invoices AS i
+WHERE rl.invoice_id = i.id AND rl.status = 'PROCESSING' AND rl.id = ANY($1::text[]::uuid[])`, logIDs)
+	if err != nil {
+		return fmt.Errorf("release claims after daily budget exhaustion: %w", err)
+	}
+	return nil
 }
 
 func (s *PostgresStore) MarkSent(ctx context.Context, logID, messageID string) error {
@@ -231,14 +284,15 @@ WHERE id = $1 AND status = 'PROCESSING'`, logID, messageID)
 	return nil
 }
 
-func (s *PostgresStore) MarkFailed(ctx context.Context, logID string, attemptCount int, errorMessage string) error {
-	status := "QUEUED"
-	if attemptCount >= 3 {
-		status = "FAILED"
+func (s *PostgresStore) MarkFailed(ctx context.Context, logID string, attemptCount int, errorMessage string, retry bool) error {
+	status := "FAILED"
+	if retry && attemptCount < 3 {
+		status = "QUEUED"
 	}
 	_, err := s.pool.Exec(ctx, `
 UPDATE reminder_logs
-SET status = $2, error_message = $3, updated_at = NOW()
+SET status = $2, error_message = $3, updated_at = NOW(),
+    scheduled_for = CASE WHEN $2 = 'QUEUED' THEN NOW() + INTERVAL '15 minutes' ELSE scheduled_for END
 WHERE id = $1 AND status = 'PROCESSING'`, logID, status, errorMessage)
 	if err != nil {
 		return fmt.Errorf("update reminder failure state: %w", err)

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { SignedIn, SignedOut, SignInButton, UserButton } from "@clerk/nextjs";
+import { Show, SignInButton, UserButton } from "@clerk/nextjs";
 
 const navigation = [
   { href: "/dashboard", label: "Overview" },
@@ -13,7 +13,7 @@ const navigation = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="app-frame">
-      <SignedIn>
+      <Show when="signed-in">
         <aside className="sidebar">
           <Link className="brand" href="/dashboard">
             <span className="brand-mark">IC</span>
@@ -37,8 +37,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </header>
           <div className="page-content">{children}</div>
         </main>
-      </SignedIn>
-      <SignedOut>
+      </Show>
+      <Show when="signed-out">
         <main className="sign-in-wall">
           <Link className="brand" href="/">
             <span className="brand-mark">IC</span>
@@ -50,7 +50,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button className="button button-primary">Sign in</button>
           </SignInButton>
         </main>
-      </SignedOut>
+      </Show>
     </div>
   );
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -29,6 +28,11 @@ type sendRequest struct {
 type sendResponse struct {
 	ID string `json:"id"`
 }
+
+type resendStatusError int
+
+func (e resendStatusError) Error() string   { return fmt.Sprintf("resend returned HTTP %d", e) }
+func (e resendStatusError) Retryable() bool { return int(e) == http.StatusTooManyRequests }
 
 func NewResend(apiKey, from string) *Resend {
 	return &Resend{
@@ -67,11 +71,7 @@ func (r *Resend) Send(ctx context.Context, to, replyTo, subject, body string) (s
 	defer response.Body.Close()
 
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		bodyBytes, err := io.ReadAll(io.LimitReader(response.Body, 4096))
-		if err != nil {
-			return "", fmt.Errorf("read resend error response: %w", err)
-		}
-		return "", fmt.Errorf("resend returned status %d: %s", response.StatusCode, string(bodyBytes))
+		return "", resendStatusError(response.StatusCode)
 	}
 
 	var sent sendResponse

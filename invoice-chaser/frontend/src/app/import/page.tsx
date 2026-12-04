@@ -94,6 +94,13 @@ export default function ImportPage() {
         <div style={{ marginTop: 22 }}>
           <h2 style={{ fontSize: 14 }}>Required columns</h2>
           <p className="muted">{expectedColumns.join(", ")}</p>
+          <a
+            className="button secondary"
+            href={`data:text/csv;charset=utf-8,${encodeURIComponent(expectedColumns.join(",") + "\r\n")}`}
+            download="invoice-chaser-template.csv"
+          >
+            Download CSV template
+          </a>
           <p className="muted">Amount is a decimal value (for example 125.50); due_date uses YYYY-MM-DD. Payment URLs must use HTTPS.</p>
         </div>
 
