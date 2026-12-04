@@ -11,7 +11,7 @@ This section and the next two preserve the original planning assumptions. Provid
 | **Backend & Cron Worker** | **Render web service + independent scheduled runner** | Web service can be free | Render Free sleeps after 15 idle minutes. Render Cron starts at $1/month. | The web service can serve the demo. An independent runner can process reminders without visits. |
 | **PostgreSQL Database** | **Neon.tech** or **Supabase** | **$0/mo** | Neon: 0.5 GB storage, 190 compute hours/mo, branching; Supabase: 500 MB storage, unlimited API requests | Full standard PostgreSQL 16 supporting `FOR UPDATE SKIP LOCKED` and ACID transactions |
 | **Transactional Email** | **Resend** | **$0/mo** | 100 emails/day, 3,000/month, up to three verified domains | Supports a branded sender and separate Reply-To |
-| **SaaS Billing & Taxes (MoR)** | **Dodo Payments** or **Lemon Squeezy** | **$0/mo** (pay-per-sale fee only) | No monthly fee; handles global VAT/GST & Indian exporter compliance as Merchant of Record | Lets an Indian solo student/freelancer sell globally via cards/UPI/PayPal without upfront GST/company registration |
+| **SaaS Billing & Taxes (MoR)** | **Dodo Payments** or **Lemon Squeezy** | **$0/mo** (pay-per-sale fee only) | May handle tax collection as Merchant of Record; check current terms and regional eligibility | Can reduce upfront billing and tax administration for small businesses selling globally; verify supported payment methods and local compliance |
 | **Error Monitoring & Uptime** | **BetterStack / UptimeRobot** | **$0/mo** | 5-minute HTTP `/healthz` checks + instant email/Telegram downtime alerts | Guarantees you know immediately if the worker or DB drops |
 
 ---
@@ -19,10 +19,10 @@ This section and the next two preserve the original planning assumptions. Provid
 ## 2. Historical student-pack candidates
 
 The original plan considered these offers. Check current terms and account eligibility before relying on them.
-1. **Free `.tech` Domain (1 Year):** Claim via the `.tech` partner offer in the Student Pack (or use your existing claimed `.tech` domain). Immediately turn off auto-renewal in the registrar dashboard so no card charge ever triggers.
-2. **DigitalOcean ($200 Credit for 1 Year):** Optional backup host—if you ever need a dedicated $4–$6/mo Linux Droplet + managed cron worker, your $200 student credit covers 100% of hosting for a full year.
+1. **Free `.tech` Domain (1 Year):** Claim via the `.tech` partner offer in the Student Pack (or use an existing claimed `.tech` domain). Immediately turn off auto-renewal in the registrar dashboard so no card charge ever triggers.
+2. **DigitalOcean ($200 Credit for 1 Year):** Optional backup host—if a dedicated $4–$6/mo Linux Droplet + managed cron worker is needed, an eligible $200 student credit could offset hosting costs for a year.
 3. **Namecheap / .me / .live Domains:** Backup domains if you want separate staging vs. production domains.
-4. **MongoDB / Heroku / Azure Credits:** Use your existing Azure student/lab familiarity only if needed; **Neon + Koyeb + Cloudflare Pages** requires zero credit card and avoids accidental billing burn.
+4. **MongoDB / Heroku / Azure Credits:** Use eligible Azure student/lab credits only if needed; **Neon + Koyeb + Cloudflare Pages** requires zero credit card and avoids accidental billing burn.
 
 ---
 

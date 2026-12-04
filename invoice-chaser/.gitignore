@@ -1,12 +1,32 @@
+# Local environment and agent-specific files
 .env
 .env.*
 !.env.example
-# Local agent instruction files
-/AGENTS.md
 /GEMINI.md
-frontend/.env.local
+
+# Local credentials and private keys
+**/credentials/
+**/secrets/
+**/credentials.json
+**/service-account*.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local-only notes
+**/*.local.md
+**/local-notes/
+
+# Dependencies, generated output, and caches
 node_modules/
 .next/
 .next-before-build-*/
+.cache/
+.turbo/
+.vercel/
 dist/
+build/
+out/
 coverage/
+*.tsbuildinfo
