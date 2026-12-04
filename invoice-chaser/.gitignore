@@ -1,6 +1,9 @@
 .env
 .env.*
 !.env.example
+# Local agent instruction files
+/AGENTS.md
+/GEMINI.md
 frontend/.env.local
 node_modules/
 .next/
