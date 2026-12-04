@@ -4,7 +4,7 @@ services:
     runtime: go
     region: ohio
     plan: free
-    rootDir: invoice-chaser/backend
+    rootDir: backend
     buildCommand: go build -trimpath -o invoice-chaser ./cmd/server
     startCommand: ./invoice-chaser
     healthCheckPath: /health
@@ -29,7 +29,7 @@ services:
     runtime: node
     region: ohio
     plan: free
-    rootDir: invoice-chaser/frontend
+    rootDir: frontend
     buildCommand: npm ci && npm run build
     startCommand: npm run start
     envVars:
