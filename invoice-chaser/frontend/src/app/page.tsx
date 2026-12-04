@@ -26,10 +26,10 @@ export default function LandingPage() {
 
       <section className="hero">
         <div>
-          <h1>Spend less time chasing invoices.</h1>
+          <h1>Follow up on unpaid invoices.</h1>
           <p className="hero-copy">
-            Import invoices, set a follow-up schedule, and see what is still unpaid
-            in one dashboard.
+            Schedule polite payment reminders and keep track of what’s outstanding.
+            Record a payment and the remaining follow-ups are cancelled.
           </p>
           <div className="hero-actions">
             <Show when="signed-out">
@@ -44,23 +44,30 @@ export default function LandingPage() {
           </div>
         </div>
 
-        <div className="hero-card" aria-label="Reminder sequence product preview">
-          <h2>Default reminder schedule</h2>
-          <div className="preview-row"><span>3 days before</span><strong>Upcoming invoice</strong></div>
-          <div className="preview-row"><span>Due date</span><strong>Payment due today</strong></div>
-          <div className="preview-row"><span>3 days overdue</span><strong>Quick follow-up</strong></div>
-          <div className="preview-row"><span>7 days overdue</span><strong>Final reminder</strong></div>
-          <p className="muted" style={{ margin: "8px 0 0", lineHeight: 1.6 }}>
-            Mark an invoice paid and its queued reminders are cancelled.
-          </p>
+        <div className="hero-card" aria-label="Example invoice and follow-ups">
+          <p className="preview-caption">Example invoice · INV-024</p>
+          <div className="preview-invoice">
+            <div>
+              <h2>Website design</h2>
+              <p className="preview-amount">$1,250.00</p>
+            </div>
+            <span className="status status-paid">Paid</span>
+          </div>
+          <ol className="preview-timeline">
+            <li><strong>Payment due reminder</strong><span>Sent on the due date</span></li>
+            <li><strong>Payment recorded</strong><span>Invoice marked paid</span></li>
+            <li><strong>Next follow-up</strong><span>Cancelled</span></li>
+          </ol>
         </div>
       </section>
 
-      <section id="how-it-works" className="roi-card">
-        <h3>How it works</h3>
-        <div className="preview-row"><strong>Add invoices</strong><span>Enter one invoice or upload a CSV.</span></div>
-        <div className="preview-row"><strong>Set follow-ups</strong><span>Edit the timing and wording in Reminder sequence.</span></div>
-        <div className="preview-row"><strong>Record payment</strong><span>Mark an invoice paid to cancel its queued reminders.</span></div>
+      <section id="how-it-works" className="workflow-section">
+        <h2>How it works</h2>
+        <div className="workflow-grid">
+          <article><h3>Add invoices</h3><p>Enter an invoice or upload a CSV with client details, due dates, and payment links.</p></article>
+          <article><h3>Set your follow-ups</h3><p>Choose when reminders go out and edit the wording to suit your clients.</p></article>
+          <article><h3>Record payments</h3><p>Mark an invoice paid to cancel queued reminders. Linked Stripe invoices can also update through a configured webhook.</p></article>
+        </div>
       </section>
     </main>
   );

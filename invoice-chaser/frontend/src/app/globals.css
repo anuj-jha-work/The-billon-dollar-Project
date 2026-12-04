@@ -659,3 +659,149 @@ td {
     font-size: 43px;
   }
 }
+
+.invoice-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.invoice-reference,
+.invoice-amount {
+  font-weight: 600;
+}
+
+.invoice-amount {
+  text-align: right;
+}
+
+.invoice-count,
+.preview-caption {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.invoice-mobile-label {
+  display: none;
+}
+
+.invoice-dialog {
+  margin: auto;
+  max-width: calc(100% - 32px);
+  max-height: calc(100dvh - 32px);
+}
+
+.invoice-dialog::backdrop {
+  background: rgb(15 23 42 / 42%);
+}
+
+.invoice-dialog .form-grid {
+  margin-top: 20px;
+}
+
+.preview-invoice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.preview-amount {
+  font-size: clamp(25px, 4vw, 37px);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-timeline {
+  list-style: none;
+  padding: 0;
+  margin: 20px 0 0;
+}
+
+.preview-timeline li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding: 13px 0;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.preview-timeline span,
+.workflow-grid p {
+  color: var(--muted);
+}
+
+.workflow-section {
+  max-width: 1100px;
+  padding: 28px 24px 0;
+  margin: 0 auto;
+}
+
+.workflow-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.workflow-grid article {
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: white;
+}
+
+.workflow-grid p {
+  margin-top: 8px;
+  line-height: 1.55;
+}
+
+@media (max-width: 700px) {
+  .invoice-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .invoice-table,
+  .invoice-table tbody {
+    display: block;
+  }
+
+  .invoice-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .invoice-table td {
+    border: 0;
+    padding: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .invoice-table td:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .invoice-table td:last-child,
+  .invoice-table td:nth-child(6) {
+    grid-column: 1 / -1;
+  }
+
+  .invoice-mobile-label {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .workflow-grid {
+    grid-template-columns: 1fr;
+  }
+}

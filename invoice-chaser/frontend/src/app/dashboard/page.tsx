@@ -3,7 +3,16 @@
 import { AppShell } from "@/app/app-shell";
 import { apiFetch, DashboardSummary, formatMoney, Invoice } from "@/lib/api";
 import { useAuth } from "@clerk/nextjs";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+
+const statusLabels = {
+  PENDING: "Pending",
+  OVERDUE: "Overdue",
+  PAID: "Paid",
+  PAUSED: "Paused",
+  CANCELLED: "Cancelled",
+};
 
 const initialForm = {
   client_name: "",
@@ -24,7 +33,8 @@ export default function DashboardPage() {
   const [error, setError] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [search, setSearch] = useState("");
-  const [showForm, setShowForm] = useState(false);
+  const invoiceDialog = useRef<HTMLDialogElement>(null);
+  const [formError, setFormError] = useState("");
   const [form, setForm] = useState(initialForm);
   const [saving, setSaving] = useState(false);
 
@@ -48,6 +58,11 @@ export default function DashboardPage() {
 
   useEffect(() => { void loadData(); }, [loadData]);
 
+  function openInvoiceForm() {
+    setFormError("");
+    invoiceDialog.current?.showModal();
+  }
+
   const changeStatus = async (invoice: Invoice, status: "PAID" | "PENDING" | "PAUSED") => {
     setError("");
     try {
@@ -65,10 +80,10 @@ export default function DashboardPage() {
   const addInvoice = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSaving(true);
-    setError("");
+    setFormError("");
     const amount = Number(form.amount);
     if (!Number.isFinite(amount) || amount <= 0) {
-      setError("Enter an amount greater than zero.");
+      setFormError("Enter an amount greater than zero.");
       setSaving(false);
       return;
     }
@@ -87,11 +102,11 @@ export default function DashboardPage() {
           stripe_invoice_id: form.stripe_invoice_id,
         }),
       });
-      setShowForm(false);
+      invoiceDialog.current?.close();
       setForm(initialForm);
       await loadData();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Could not save invoice.");
+      setFormError(saveError instanceof Error ? saveError.message : "Could not save invoice.");
     } finally {
       setSaving(false);
     }
@@ -113,7 +128,10 @@ export default function DashboardPage() {
           <h1>Overview</h1>
           <p>Your outstanding invoices and scheduled follow-ups.</p>
         </div>
-        <button className="button button-primary" onClick={() => setShowForm(true)}>Add invoice</button>
+        <div className="invoice-heading-actions">
+          <Link className="button" href="/import">Import CSV</Link>
+          <button className="button button-primary" onClick={openInvoiceForm}>Add invoice</button>
+        </div>
       </div>
 
       {error && <p className="inline-message" role="alert">{error}</p>}
@@ -134,7 +152,10 @@ export default function DashboardPage() {
 
       <section className="panel">
         <div className="panel-heading">
-          <h2>Invoices</h2>
+          <div>
+            <h2>Invoices</h2>
+            {!loading && <p className="invoice-count">{visibleInvoices.length} shown</p>}
+          </div>
           <div className="filter-row">
             <input
               aria-label="Search invoices"
@@ -150,7 +171,7 @@ export default function DashboardPage() {
               onChange={(event) => setStatusFilter(event.target.value)}
             >
               <option value="">All statuses</option>
-              {["PENDING", "OVERDUE", "PAID", "PAUSED"].map((status) => <option key={status}>{status}</option>)}
+              {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </div>
         </div>
@@ -160,23 +181,28 @@ export default function DashboardPage() {
           <div className="empty-state">
             <h3>{invoices.length ? "No invoices match these filters" : "No invoices yet"}</h3>
             <p>{invoices.length ? "Try a different search or status." : "Add an invoice or import a CSV to start scheduling reminders."}</p>
-            {!invoices.length && <button className="button button-primary" onClick={() => setShowForm(true)}>Add your first invoice</button>}
+            {invoices.length > 0 ? (
+              <button className="button" onClick={() => { setSearch(""); setStatusFilter(""); }}>Clear filters</button>
+            ) : (
+              <button className="button button-primary" onClick={openInvoiceForm}>Add your first invoice</button>
+            )}
           </div>
         ) : (
           <div className="table-wrap">
-            <table>
+            <table className="invoice-table" aria-label="Invoices">
               <thead><tr>
                 <th>Invoice</th><th>Client</th><th>Amount</th><th>Due date</th><th>Status</th><th>Next reminder</th><th>Actions</th>
               </tr></thead>
               <tbody>
                 {visibleInvoices.map((invoice) => (
                   <tr key={invoice.id}>
-                    <td className="numeric">{invoice.invoice_number}</td>
+                    <td className="numeric invoice-reference">{invoice.invoice_number}</td>
                     <td>{invoice.client_name}<br /><span className="muted">{invoice.client_email}</span></td>
-                    <td className="numeric">{formatMoney(invoice.amount_cents, invoice.currency.trim())}</td>
-                    <td className="numeric">{invoice.due_date.slice(0, 10)}</td>
-                    <td><span className={`status ${invoice.status === "OVERDUE" ? "status-overdue" : invoice.status === "PAID" ? "status-paid" : ""}`}>{invoice.status}</span></td>
+                    <td className="numeric invoice-amount">{formatMoney(invoice.amount_cents, invoice.currency.trim())}</td>
+                    <td className="numeric"><span className="invoice-mobile-label">Due date</span>{invoice.due_date.slice(0, 10)}</td>
+                    <td><span className={`status ${invoice.status === "OVERDUE" ? "status-overdue" : invoice.status === "PAID" ? "status-paid" : ""}`}>{statusLabels[invoice.status]}</span></td>
                     <td>
+                      <span className="invoice-mobile-label">Next reminder</span>
                       <div className="numeric">{invoice.next_reminder_at ? new Date(invoice.next_reminder_at).toLocaleString() : "—"}</div>
                       {invoice.has_failed_reminder && (
                         <small>Reminder needs review. Check the email provider before resending.</small>
@@ -202,13 +228,13 @@ export default function DashboardPage() {
         )}
       </section>
 
-      {showForm && (
-        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setShowForm(false);
-        }}>
-          <form className="modal" onSubmit={addInvoice}>
-            <h2>Add an invoice</h2>
-            <p className="muted">A four-stage reminder schedule will be created automatically.</p>
+      <dialog ref={invoiceDialog} className="modal invoice-dialog" aria-labelledby="invoice-dialog-title" onCancel={(event) => {
+        if (saving) event.preventDefault();
+      }}>
+          <form onSubmit={addInvoice}>
+            <h2 id="invoice-dialog-title">Add an invoice</h2>
+            <p className="muted">Eligible follow-ups use your active reminder sequence.</p>
+            {formError && <p className="inline-message" role="alert">{formError}</p>}
             <div className="form-grid">
               {[
                 ["Client name", "client_name", "text"],
@@ -236,12 +262,11 @@ export default function DashboardPage() {
               ))}
             </div>
             <div className="modal-footer">
-              <button type="button" className="button" onClick={() => setShowForm(false)}>Cancel</button>
+              <button type="button" className="button" disabled={saving} onClick={() => invoiceDialog.current?.close()}>Cancel</button>
               <button className="button button-primary" disabled={saving}>{saving ? "Saving…" : "Save invoice"}</button>
             </div>
           </form>
-        </div>
-      )}
+      </dialog>
     </AppShell>
   );
 }

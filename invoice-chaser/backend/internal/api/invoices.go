@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -202,16 +201,14 @@ func (s *Server) importCSV(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		value := func(column string) string { return strings.TrimSpace(record[headerMap[column]]) }
-		amount, amountErr := strconv.ParseFloat(value("amount"), 64)
+		amountCents, amountErr := parseAmountCents(value("amount"))
 		input := invoiceInput{
 			ClientName: value("client_name"), ClientEmail: value("client_email"),
 			InvoiceNumber: value("invoice_number"), Currency: strings.ToUpper(value("currency")),
 			DueDate: value("due_date"), PaymentURL: value("payment_url"),
 		}
-		if amountErr == nil && !math.IsNaN(amount) && !math.IsInf(amount, 0) {
-			input.AmountCents = int64(math.Round(amount * 100))
-		}
-		if amountErr != nil || math.IsNaN(amount) || math.IsInf(amount, 0) || validateInvoice(input) != "" {
+		input.AmountCents = amountCents
+		if amountErr != nil || validateInvoice(input) != "" {
 			rowErrors = append(rowErrors, map[string]any{"row": rowNumber, "message": "Invalid invoice fields."})
 			continue
 		}
@@ -351,6 +348,48 @@ func validateInvoice(input invoiceInput) string {
 		return "Payment URL must be a valid HTTPS URL."
 	}
 	return ""
+}
+
+func parseAmountCents(value string) (int64, error) {
+	whole, fraction, hasFraction := strings.Cut(value, ".")
+	if whole == "" {
+		return 0, fmt.Errorf("amount must include whole-number digits")
+	}
+	for _, digit := range whole {
+		if digit < '0' || digit > '9' {
+			return 0, fmt.Errorf("amount must contain only decimal digits")
+		}
+	}
+	if hasFraction {
+		if len(fraction) == 0 || len(fraction) > 2 {
+			return 0, fmt.Errorf("amount must have one or two fractional digits")
+		}
+		for _, digit := range fraction {
+			if digit < '0' || digit > '9' {
+				return 0, fmt.Errorf("amount must contain only decimal digits")
+			}
+		}
+	}
+
+	wholeUnits, err := strconv.ParseUint(whole, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse amount whole units: %w", err)
+	}
+	fractionalCents := uint64(0)
+	if hasFraction {
+		fractionalCents, err = strconv.ParseUint(fraction, 10, 8)
+		if err != nil {
+			return 0, fmt.Errorf("parse amount fractional units: %w", err)
+		}
+		if len(fraction) == 1 {
+			fractionalCents *= 10
+		}
+	}
+	maxInt64 := uint64(1<<63 - 1)
+	if wholeUnits > (maxInt64-fractionalCents)/100 {
+		return 0, fmt.Errorf("amount exceeds the supported range")
+	}
+	return int64(wholeUnits*100 + fractionalCents), nil
 }
 
 func materializeReminders(ctx context.Context, tx pgx.Tx, invoiceID string, resumeCancelled bool) (int64, error) {
