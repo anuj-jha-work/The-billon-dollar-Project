@@ -3,7 +3,8 @@
 import { AppShell } from "@/app/app-shell";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@clerk/nextjs";
-import { ChangeEvent, DragEvent, useState } from "react";
+import { readCsvPreview } from "@/lib/csv-preview";
+import { ChangeEvent, DragEvent, useRef, useState } from "react";
 
 const expectedColumns = [
   "client_name",
@@ -22,20 +23,37 @@ export default function ImportPage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
+  const [rowErrors, setRowErrors] = useState<{ row: number; message: string }[]>([]);
+  const selection = useRef(0);
 
   const selectFile = async (selected: File | undefined) => {
+    if (!selected || busy) return;
+    const revision = ++selection.current;
+    setFile(null);
+    setPreview([]);
+    setRowErrors([]);
     setMessage("");
     setIsError(false);
-    if (!selected) return;
     if (!selected.name.toLowerCase().endsWith(".csv")) {
       setIsError(true);
       setMessage("Choose a .csv file.");
       return;
     }
-    setFile(selected);
-    const text = await selected.text();
-    const rows = text.split(/\r?\n/).filter(Boolean).slice(0, 6);
-    setPreview(rows.map((row) => row.split(",").map((cell) => cell.trim().replace(/^"|"$/g, ""))));
+    try {
+      if (selected.size >= 2 * 1024 * 1024) throw new Error("Choose a CSV smaller than 2 MB.");
+      const rows = readCsvPreview(await selected.text());
+      if (revision !== selection.current) return;
+      if (rows.length < 2) throw new Error("Add at least one invoice below the CSV header.");
+      if (expectedColumns.some((column) => !rows[0].some((cell) => cell.toLowerCase() === column))) {
+        throw new Error("The CSV is missing required columns. Use the template below.");
+      }
+      setPreview(rows);
+      setFile(selected);
+    } catch (error) {
+      if (revision !== selection.current) return;
+      setIsError(true);
+      setMessage(error instanceof Error ? error.message : "Could not read the CSV.");
+    }
   };
 
   const onFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -52,16 +70,24 @@ export default function ImportPage() {
     setBusy(true);
     setMessage("");
     setIsError(false);
+    setRowErrors([]);
     try {
       const token = await getToken();
       const formData = new FormData();
       formData.append("file", file);
-      const result = await apiFetch<{ imported: number; skipped: number; error_count: number }>(
+      const result = await apiFetch<{
+        imported: number;
+        skipped: number;
+        error_count: number;
+        errors: { row: number; message: string }[];
+      }>(
         "/api/invoices/import-csv",
         token,
         { method: "POST", body: formData },
       );
       setMessage(`Imported ${result.imported}, skipped ${result.skipped}, row errors ${result.error_count}.`);
+      setIsError(result.error_count > 0);
+      setRowErrors(result.errors ?? []);
     } catch (uploadError) {
       setIsError(true);
       setMessage(uploadError instanceof Error ? uploadError.message : "The CSV could not be imported.");
@@ -87,7 +113,7 @@ export default function ImportPage() {
           <div>
             <strong>Drop a CSV file here</strong>
             <p className="muted" style={{ margin: "8px 0 0" }}>or choose a file from your device</p>
-            <input aria-label="Choose CSV file" type="file" accept=".csv,text/csv" onChange={onFileChange} />
+            <input aria-label="Choose CSV file" type="file" accept=".csv,text/csv" disabled={busy} onChange={onFileChange} />
           </div>
         </div>
 
@@ -106,7 +132,7 @@ export default function ImportPage() {
 
         {preview.length > 0 && (
           <div style={{ marginTop: 24 }}>
-            <h2 style={{ fontSize: 14 }}>File preview</h2>
+            <h2 style={{ fontSize: 14 }}>Preview of {file?.name}</h2>
             <div className="table-wrap">
               <table>
                 <tbody>
@@ -124,6 +150,11 @@ export default function ImportPage() {
         )}
 
         {message && <p className={`inline-message ${isError ? "" : "success-message"}`} role="status">{message}</p>}
+        {rowErrors.length > 0 && (
+          <ul className="inline-message">
+            {rowErrors.map(({ row, message }) => <li key={row}>Record {row}: {message}</li>)}
+          </ul>
+        )}
         <div className="page-actions">
           <button className="button button-primary" disabled={!file || busy} onClick={() => void upload()}>
             {busy ? "Importing…" : "Import invoices"}
