@@ -75,6 +75,33 @@ func TestStripeWebhookIgnoresUnhandledEvent(t *testing.T) {
 	}
 }
 
+func TestStripeWebhookSeparatesLiveAndTestSecrets(t *testing.T) {
+	server := &Server{stripeSecret: "live-test-fixture", stripeTestSecret: "sandbox-test-fixture"}
+	for _, tc := range []struct {
+		name   string
+		live   bool
+		secret string
+		want   int
+	}{
+		{"live signature", true, server.stripeSecret, http.StatusOK},
+		{"sandbox signature", false, server.stripeTestSecret, http.StatusOK},
+		{"sandbox secret cannot sign live", true, server.stripeTestSecret, http.StatusUnauthorized},
+		{"live secret cannot sign sandbox", false, server.stripeSecret, http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := []byte(`{"id":"evt_test","type":"customer.created","livemode":` + strconv.FormatBool(tc.live) + `}`)
+			now := time.Now().Unix()
+			request := httptest.NewRequest(http.MethodPost, "/webhooks/stripe", bytes.NewReader(payload))
+			request.Header.Set("Stripe-Signature", "t="+strconv.FormatInt(now, 10)+",v1="+stripeTestSignature(payload, tc.secret, now))
+			response := httptest.NewRecorder()
+			server.stripeWebhook(response, request)
+			if response.Code != tc.want {
+				t.Fatalf("status=%d want=%d: %s", response.Code, tc.want, response.Body.String())
+			}
+		})
+	}
+}
+
 func stripeTestSignature(payload []byte, secret string, timestamp int64) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte(strconv.FormatInt(timestamp, 10) + "."))

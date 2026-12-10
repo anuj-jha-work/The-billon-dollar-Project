@@ -4,9 +4,9 @@ services:
     runtime: go
     region: ohio
     plan: free
-    rootDir: backend
-    buildCommand: go build -trimpath -o invoice-chaser ./cmd/server
-    startCommand: ./invoice-chaser
+    rootDir: .
+    buildCommand: cd backend && go build -trimpath -o invoice-chaser ./cmd/server
+    startCommand: ./backend/invoice-chaser -migrate && exec ./backend/invoice-chaser
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
@@ -22,6 +22,14 @@ services:
       - key: RESEND_API_KEY
         sync: false
       - key: RESEND_FROM_EMAIL
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_TEST_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_API_KEY
+        sync: false
+      - key: STRIPE_PRO_PRICE_ID
         sync: false
 
   - type: web

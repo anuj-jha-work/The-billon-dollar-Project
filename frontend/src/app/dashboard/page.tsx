@@ -23,6 +23,7 @@ const initialForm = {
   due_date: "",
   payment_url: "",
   stripe_invoice_id: "",
+  razorpay_id: "",
 };
 
 export default function DashboardPage() {
@@ -100,6 +101,7 @@ export default function DashboardPage() {
           due_date: form.due_date,
           payment_url: form.payment_url,
           stripe_invoice_id: form.stripe_invoice_id,
+          razorpay_id: form.razorpay_id,
         }),
       });
       invoiceDialog.current?.close();
@@ -245,14 +247,15 @@ export default function DashboardPage() {
                 ["Due date", "due_date", "date"],
                 ["Secure payment URL", "payment_url", "url"],
                 ["Stripe invoice ID (optional)", "stripe_invoice_id", "text"],
+                ["Razorpay invoice or link ID (optional)", "razorpay_id", "text"],
               ].map(([label, name, type]) => (
                 <label className={`form-field ${name === "payment_url" ? "form-field-full" : ""}`} key={name}>
                   <span>{label}</span>
                   <input
                     className="field"
-                    required={name !== "stripe_invoice_id"}
+                    required={name !== "stripe_invoice_id" && name !== "razorpay_id"}
                     type={type}
-                    placeholder={name === "stripe_invoice_id" ? "in_..." : undefined}
+                    placeholder={name === "stripe_invoice_id" ? "in_..." : name === "razorpay_id" ? "inv_... or plink_..." : undefined}
                     min={name === "amount" ? "0.01" : undefined}
                     step={name === "amount" ? "0.01" : undefined}
                     value={form[name as keyof typeof form]}

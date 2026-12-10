@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -27,7 +28,10 @@ type invoiceInput struct {
 	DueDate         string `json:"due_date"`
 	PaymentURL      string `json:"payment_url"`
 	StripeInvoiceID string `json:"stripe_invoice_id"`
+	RazorpayID      string `json:"razorpay_id"`
 }
+
+var invoiceCSVColumns = [...]string{"client_name", "client_email", "invoice_number", "amount", "currency", "due_date", "payment_url"}
 
 func (s *Server) listInvoices(w http.ResponseWriter, r *http.Request) {
 	page := queryInt(r, "page", 1, 1, 100000)
@@ -97,6 +101,7 @@ func (s *Server) createInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.StripeInvoiceID = strings.TrimSpace(input.StripeInvoiceID)
+	input.RazorpayID = strings.TrimSpace(input.RazorpayID)
 	if message := validateInvoice(input); message != "" {
 		writeError(w, http.StatusBadRequest, "validation_error", message)
 		return
@@ -111,6 +116,9 @@ func (s *Server) createInvoice(w http.ResponseWriter, r *http.Request) {
 	if input.StripeInvoiceID != "" {
 		externalSource = "STRIPE"
 		externalInvoiceID = &input.StripeInvoiceID
+	} else if input.RazorpayID != "" {
+		externalSource = "RAZORPAY"
+		externalInvoiceID = &input.RazorpayID
 	}
 
 	tx, err := s.db.Begin(r.Context())
@@ -135,6 +143,10 @@ RETURNING id::text`, userIDFromContext(r.Context()), externalSource, externalInv
 	}
 	var constraintError *pgconn.PgError
 	if errors.As(err, &constraintError) && constraintError.Code == "23505" && constraintError.ConstraintName == "idx_invoices_external_unique" {
+		if externalSource == "RAZORPAY" {
+			writeError(w, http.StatusConflict, "duplicate_razorpay_id", "This Razorpay invoice or payment link is already linked.")
+			return
+		}
 		writeError(w, http.StatusConflict, "duplicate_stripe_invoice", "This Stripe invoice ID is already linked.")
 		return
 	}
@@ -162,37 +174,46 @@ func (s *Server) importCSV(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	reader := csv.NewReader(file)
+	contents, err := io.ReadAll(file)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_csv", "Unable to read the CSV file.")
+		return
+	}
+	reader := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(contents, []byte("\xef\xbb\xbf"))))
 	reader.FieldsPerRecord = -1
 	header, err := reader.Read()
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_csv", "The CSV file is empty or invalid.")
 		return
 	}
-	headerMap := make(map[string]int, len(header))
-	for index, name := range header {
-		headerMap[strings.ToLower(strings.TrimSpace(name))] = index
-	}
-	required := []string{"client_name", "client_email", "invoice_number", "amount", "currency", "due_date", "payment_url"}
-	for _, column := range required {
-		if _, ok := headerMap[column]; !ok {
-			writeError(w, http.StatusBadRequest, "invalid_csv_headers", "Required CSV columns: "+strings.Join(required, ", ")+".")
-			return
-		}
+	headerMap, err := invoiceCSVMapping(header, r.FormValue("column_mapping"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_csv_headers", err.Error())
+		return
 	}
 
-	imported, skipped := 0, 0
-	rowErrors := make([]map[string]any, 0)
-	for rowNumber := 2; ; rowNumber++ {
+	// Check the upload limit before any invoice transactions commit.
+	var records [][]string
+	for {
 		record, readErr := reader.Read()
 		if errors.Is(readErr, io.EOF) {
 			break
 		}
-		if rowNumber > 501 {
+		if len(records) == 500 {
 			writeError(w, http.StatusBadRequest, "too_many_rows", "CSV uploads may contain at most 500 invoices.")
 			return
 		}
 		if readErr != nil {
+			record = nil
+		}
+		records = append(records, record)
+	}
+
+	imported, skipped := 0, 0
+	rowErrors := make([]map[string]any, 0)
+	for index, record := range records {
+		rowNumber := index + 2
+		if record == nil {
 			rowErrors = append(rowErrors, map[string]any{"row": rowNumber, "message": "Malformed CSV row."})
 			continue
 		}
@@ -211,6 +232,9 @@ func (s *Server) importCSV(w http.ResponseWriter, r *http.Request) {
 		if amountErr != nil || validateInvoice(input) != "" {
 			rowErrors = append(rowErrors, map[string]any{"row": rowNumber, "message": "Invalid invoice fields."})
 			continue
+		}
+		if input.Currency == "" {
+			input.Currency = "USD"
 		}
 		dueDate, _ := time.Parse(time.DateOnly, input.DueDate)
 		tx, txErr := s.db.Begin(r.Context())
@@ -249,6 +273,46 @@ RETURNING id::text`, userIDFromContext(r.Context()), input.ClientName, input.Cli
 	writeJSON(w, http.StatusOK, map[string]any{
 		"imported": imported, "skipped": skipped, "errors": rowErrors, "error_count": len(rowErrors),
 	})
+}
+
+func invoiceCSVMapping(header []string, rawMapping string) (map[string]int, error) {
+	mapping := make(map[string]int, len(invoiceCSVColumns))
+	if rawMapping == "" {
+		for _, field := range invoiceCSVColumns {
+			for index, name := range header {
+				if !strings.EqualFold(strings.TrimSpace(name), field) {
+					continue
+				}
+				if _, exists := mapping[field]; exists {
+					return nil, fmt.Errorf("multiple columns match %s; choose which one to import", field)
+				}
+				mapping[field] = index
+			}
+		}
+	} else {
+		var selected map[string]*int
+		if err := json.Unmarshal([]byte(rawMapping), &selected); err != nil || len(selected) != len(invoiceCSVColumns) {
+			return nil, errors.New("select a CSV column for every required invoice field")
+		}
+		for field, index := range selected {
+			if index != nil {
+				mapping[field] = *index
+			}
+		}
+	}
+
+	used := make(map[int]bool, len(invoiceCSVColumns))
+	for _, field := range invoiceCSVColumns {
+		index, exists := mapping[field]
+		if !exists || index < 0 || index >= len(header) {
+			return nil, fmt.Errorf("select a CSV column for %s", field)
+		}
+		if used[index] {
+			return nil, errors.New("select a different CSV column for each invoice field")
+		}
+		used[index] = true
+	}
+	return mapping, nil
 }
 
 func (s *Server) updateInvoiceStatus(w http.ResponseWriter, r *http.Request) {
@@ -339,6 +403,12 @@ func validateInvoice(input invoiceInput) string {
 	}
 	if input.StripeInvoiceID != "" && (len(input.StripeInvoiceID) > 255 || !strings.HasPrefix(input.StripeInvoiceID, "in_")) {
 		return "Stripe invoice ID must be a valid invoice ID beginning with in_."
+	}
+	if input.StripeInvoiceID != "" && input.RazorpayID != "" {
+		return "Link either a Stripe invoice or a Razorpay invoice or payment link."
+	}
+	if input.RazorpayID != "" && !validRazorpayID(input.RazorpayID, "inv_") && !validRazorpayID(input.RazorpayID, "plink_") {
+		return "Enter a Razorpay invoice or payment link ID beginning with inv_ or plink_."
 	}
 	if _, err := time.Parse(time.DateOnly, input.DueDate); err != nil {
 		return "Due date must use YYYY-MM-DD format."

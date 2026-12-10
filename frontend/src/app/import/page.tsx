@@ -14,12 +14,15 @@ const expectedColumns = [
   "currency",
   "due_date",
   "payment_url",
-];
+] as const;
+
+type ColumnMapping = Partial<Record<(typeof expectedColumns)[number], number>>;
 
 export default function ImportPage() {
   const { getToken } = useAuth();
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string[][]>([]);
+  const [mapping, setMapping] = useState<ColumnMapping>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
@@ -31,6 +34,7 @@ export default function ImportPage() {
     const revision = ++selection.current;
     setFile(null);
     setPreview([]);
+    setMapping({});
     setRowErrors([]);
     setMessage("");
     setIsError(false);
@@ -44,9 +48,13 @@ export default function ImportPage() {
       const rows = readCsvPreview(await selected.text());
       if (revision !== selection.current) return;
       if (rows.length < 2) throw new Error("Add at least one invoice below the CSV header.");
-      if (expectedColumns.some((column) => !rows[0].some((cell) => cell.toLowerCase() === column))) {
-        throw new Error("The CSV is missing required columns. Use the template below.");
+      const detected: ColumnMapping = {};
+      for (const column of expectedColumns) {
+        const first = rows[0].findIndex((cell) => cell.toLowerCase() === column);
+        const last = rows[0].findLastIndex((cell) => cell.toLowerCase() === column);
+        if (first >= 0 && first === last) detected[column] = first;
       }
+      setMapping(detected);
       setPreview(rows);
       setFile(selected);
     } catch (error) {
@@ -65,8 +73,12 @@ export default function ImportPage() {
     void selectFile(event.dataTransfer.files[0]);
   };
 
+  const selectedColumns = Object.values(mapping).filter((index) => index >= 0);
+  const mappingReady = selectedColumns.length === expectedColumns.length &&
+    new Set(selectedColumns).size === expectedColumns.length;
+
   const upload = async () => {
-    if (!file) return;
+    if (!file || !mappingReady) return;
     setBusy(true);
     setMessage("");
     setIsError(false);
@@ -75,6 +87,7 @@ export default function ImportPage() {
       const token = await getToken();
       const formData = new FormData();
       formData.append("file", file);
+      formData.append("column_mapping", JSON.stringify(mapping));
       const result = await apiFetch<{
         imported: number;
         skipped: number;
@@ -132,6 +145,25 @@ export default function ImportPage() {
 
         {preview.length > 0 && (
           <div style={{ marginTop: 24 }}>
+            <h2 style={{ fontSize: 14 }}>Match invoice fields to CSV columns</h2>
+            <p className="muted">Choose a different column for each field. Matching names are selected automatically.</p>
+            <div className="form-grid">
+              {expectedColumns.map((column) => (
+                <label className="form-field" key={column}>
+                  <span>{column.replaceAll("_", " ")}</span>
+                  <select className="field" disabled={busy} value={mapping[column] ?? -1}
+                    onChange={(event) => {
+                      const index = Number(event.target.value);
+                      setMapping((current) => ({ ...current, [column]: index }));
+                    }}>
+                    <option value={-1}>Choose a column</option>
+                    {preview[0].map((heading, index) => (
+                      <option key={index} value={index}>{index + 1}. {heading || "(unnamed)"}</option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
             <h2 style={{ fontSize: 14 }}>Preview of {file?.name}</h2>
             <div className="table-wrap">
               <table>
@@ -156,7 +188,7 @@ export default function ImportPage() {
           </ul>
         )}
         <div className="page-actions">
-          <button className="button button-primary" disabled={!file || busy} onClick={() => void upload()}>
+          <button className="button button-primary" disabled={!file || !mappingReady || busy} onClick={() => void upload()}>
             {busy ? "Importing…" : "Import invoices"}
           </button>
         </div>

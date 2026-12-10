@@ -12,6 +12,8 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [billingBusy, setBillingBusy] = useState(false);
+  const [billingError, setBillingError] = useState("");
 
   const loadSettings = useCallback(async () => {
     setError("");
@@ -49,6 +51,18 @@ export default function SettingsPage() {
       setError(saveError instanceof Error ? saveError.message : "Could not save profile settings.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openBilling = async (destination: "checkout" | "portal") => {
+    setBillingBusy(true);
+    setBillingError("");
+    try {
+      const { url } = await apiFetch<{ url: string }>(`/api/billing/${destination}`, await getToken(), { method: "POST" });
+      window.location.assign(url);
+    } catch (billingFailure) {
+      setBillingError(billingFailure instanceof Error ? billingFailure.message : "Could not open Stripe.");
+      setBillingBusy(false);
     }
   };
 
@@ -94,6 +108,36 @@ export default function SettingsPage() {
             <button className="button button-primary" disabled={saving}>{saving ? "Saving…" : "Save settings"}</button>
           </div>
         </form>
+      )}
+      {settings && (
+        <section className="panel" style={{ maxWidth: 720, padding: 22, marginTop: 16 }}>
+          <h2>Stripe invoice import</h2>
+          <p className="muted">Set <code>invoice_chaser_workspace_id</code> to this workspace ID in the Stripe invoice metadata before finalizing it.</p>
+          <label className="form-field">
+            <span>Workspace ID</span>
+            <input className="field" readOnly value={settings.workspace_id} />
+          </label>
+        </section>
+      )}
+      {settings?.billing_ready && (
+        <section className="panel" style={{ maxWidth: 720, padding: 22, marginTop: 16 }}>
+          <h2>Subscription</h2>
+          <p className="muted">Stripe test mode. Your plan updates after Stripe confirms the subscription.</p>
+          {billingError && <p className="inline-message" role="alert">{billingError}</p>}
+          <div className="page-actions">
+            {settings.can_checkout && (
+              <button className="button button-primary" disabled={billingBusy} onClick={() => void openBilling("checkout")}>
+                Try Pro checkout
+              </button>
+            )}
+            {settings.billing_profile && (
+              <button className="button" disabled={billingBusy} onClick={() => void openBilling("portal")}>
+                Manage subscription
+              </button>
+            )}
+            <button className="button" disabled={billingBusy || loading} onClick={() => void loadSettings()}>Refresh plan</button>
+          </div>
+        </section>
       )}
     </AppShell>
   );

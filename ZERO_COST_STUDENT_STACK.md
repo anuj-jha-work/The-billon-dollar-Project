@@ -51,6 +51,20 @@ The Koyeb topology and checkout links below were proposals. The current checklis
 - Run the first tests against a disposable database and an inbox you control. Verify the From and Reply-To headers and compare the inbox message with the provider log. Repeat with an invoice marked paid before the run and confirm no reminder is submitted. Verify scheduled execution with zero website traffic.
 - The worker checks invoice status before sending. Payment recorded after that check may overlap with a send already in flight. Acceptance by Resend does not confirm inbox delivery. A stale attempt or an ambiguous send error needs operator review in Resend before any manual resend. Explicit rate limiting can retry after 15 minutes, up to three attempts. Resend's free-plan quota is the delivery cap when transactional overages are disabled.
 
+## Razorpay payment reminders
+
+- Create the invoice or payment link in Razorpay and enter its `inv_…` or `plink_…` ID when adding the matching invoice to Invoice Chaser. Link one provider reference per invoice.
+- For an operator-managed Razorpay account, configure the same webhook secret in Razorpay and the Go service's `RAZORPAY_WEBHOOK_SECRET`. Point the webhook at the Go service's `POST /webhooks/razorpay` and subscribe to `invoice.paid` and `payment_link.paid`. Apply migration 003 before enabling the endpoint.
+- Use Razorpay Test mode and a staging database to check the first event. A full payment marks the linked invoice paid and cancels queued reminders. Partial payments leave the reminder sequence active. Repeat the event and confirm that the payment time and cancellation state are unchanged.
+
+## Stripe invoice import and sandbox subscriptions
+
+- In Settings, copy your workspace ID. In the Stripe Dashboard, create a manual-send invoice with an email, a due date, and a positive amount. Before finalizing it, set its `invoice_chaser_workspace_id` metadata to that ID. Automatic import supports AUD, CAD, EUR, GBP, INR, NZD, SGD, and USD. The same invoice and a replayed event produce one record.
+- Point your Stripe event destination at the Go service's `/webhooks/stripe` route. For invoice import, subscribe to `invoice.finalized` and `invoice.paid`. Keep the live destination secret in `STRIPE_WEBHOOK_SECRET`. If you also use a separate sandbox destination, set its secret as `STRIPE_TEST_WEBHOOK_SECRET`. A single sandbox destination can use the original variable if it is the only destination.
+- For sandbox billing, set `STRIPE_API_KEY` to a Stripe test key and `STRIPE_PRO_PRICE_ID` to the sandbox Pro monthly price. Enable the sandbox Billing Portal and subscribe the sandbox destination to `customer.subscription.created`, `updated`, `deleted`, `paused`, and `resumed`. Checkout in this build accepts sandbox keys only.
+- Use a disposable workspace and an address you control. Finalize the tagged test invoice, confirm its scheduled reminders, then mark it paid in Stripe test mode. In Settings, open Pro checkout, complete it in the Stripe sandbox, and refresh the plan. Cancel in the sandbox and confirm the plan and reminder eligibility change back.
+- The existing free API service now runs the numbered migrations at startup under an advisory lock. From the repository root, the local equivalent is `./backend/invoice-chaser -migrate` after building the executable. Keep migrations and app code on the same commit.
+
 ## Current operational handoff (checked 2026-12-04)
 
 ### Sender setup

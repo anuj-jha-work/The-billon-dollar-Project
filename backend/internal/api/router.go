@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"invoice-chaser/internal/billing"
 	"invoice-chaser/internal/config"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,31 +22,44 @@ type ReminderStore interface {
 }
 
 type Server struct {
-	db             *pgxpool.Pool
-	reminders      ReminderStore
-	verifier       *clerkVerifier
-	clerkSecretKey string
-	clerkClient    *http.Client
-	allowedOrigin  string
-	stripeSecret   string
+	db               *pgxpool.Pool
+	reminders        ReminderStore
+	verifier         *clerkVerifier
+	clerkSecretKey   string
+	clerkClient      *http.Client
+	allowedOrigin    string
+	stripeSecret     string
+	stripeTestSecret string
+	stripeBilling    stripeBillingClient
+	stripeProPrice   string
+	razorpaySecret   string
 }
 
 func NewRouter(cfg config.Config, db *pgxpool.Pool, reminders ReminderStore) http.Handler {
 	server := &Server{
-		db:             db,
-		reminders:      reminders,
-		clerkSecretKey: cfg.ClerkSecretKey,
-		clerkClient:    &http.Client{Timeout: 8 * time.Second},
-		allowedOrigin:  strings.TrimRight(cfg.PublicWebURL, "/"),
-		stripeSecret:   cfg.StripeWebhookSecret,
+		db:               db,
+		reminders:        reminders,
+		clerkSecretKey:   cfg.ClerkSecretKey,
+		clerkClient:      &http.Client{Timeout: 8 * time.Second},
+		allowedOrigin:    strings.TrimRight(cfg.PublicWebURL, "/"),
+		stripeSecret:     cfg.StripeWebhookSecret,
+		stripeTestSecret: cfg.StripeTestWebhookSecret,
+		razorpaySecret:   cfg.RazorpayWebhookSecret,
 	}
 	if cfg.ClerkJWKSURL != "" {
 		server.verifier = newClerkVerifier(cfg.ClerkJWKSURL, cfg.ClerkIssuer)
+	}
+	// The public practice deployment can create sandbox Checkout sessions only.
+	testKey := strings.HasPrefix(cfg.StripeBillingKey, "sk_test_") || strings.HasPrefix(cfg.StripeBillingKey, "rk_test_")
+	if testKey && strings.HasPrefix(cfg.StripeProPriceID, "price_") && (cfg.StripeWebhookSecret != "" || cfg.StripeTestWebhookSecret != "") {
+		server.stripeBilling = billing.NewStripeClient(cfg.StripeBillingKey)
+		server.stripeProPrice = cfg.StripeProPriceID
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", server.health)
 	mux.HandleFunc("POST /webhooks/stripe", server.stripeWebhook)
+	mux.HandleFunc("POST /webhooks/razorpay", server.razorpayWebhook)
 	mux.Handle("GET /api/dashboard/summary", server.requireUser(http.HandlerFunc(server.dashboardSummary)))
 	mux.Handle("GET /api/invoices", server.requireUser(http.HandlerFunc(server.listInvoices)))
 	mux.Handle("POST /api/invoices", server.requireUser(http.HandlerFunc(server.createInvoice)))
@@ -55,6 +69,8 @@ func NewRouter(cfg config.Config, db *pgxpool.Pool, reminders ReminderStore) htt
 	mux.Handle("PUT /api/rules", server.requireUser(http.HandlerFunc(server.updateRules)))
 	mux.Handle("GET /api/settings", server.requireUser(http.HandlerFunc(server.getSettings)))
 	mux.Handle("PUT /api/settings", server.requireUser(http.HandlerFunc(server.updateSettings)))
+	mux.Handle("POST /api/billing/checkout", server.requireUser(http.HandlerFunc(server.stripeCheckout)))
+	mux.Handle("POST /api/billing/portal", server.requireUser(http.HandlerFunc(server.stripePortal)))
 
 	return server.cors(mux)
 }

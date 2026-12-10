@@ -15,6 +15,7 @@ import (
 	"invoice-chaser/internal/api"
 	"invoice-chaser/internal/config"
 	"invoice-chaser/internal/mailer"
+	"invoice-chaser/internal/migrations"
 	"invoice-chaser/internal/worker"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,6 +23,7 @@ import (
 
 func main() {
 	runRemindersOnce := flag.Bool("run-reminders-once", false, "process one reminder batch and exit")
+	migrate := flag.Bool("migrate", false, "apply database migrations from the repository root and exit")
 	flag.Parse()
 
 	cfg, err := config.Load()
@@ -31,6 +33,16 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if *migrate {
+		migrationCtx, cancel := context.WithTimeout(ctx, 50*time.Second)
+		defer cancel()
+		if err := migrations.Apply(migrationCtx, cfg.DatabaseURL, "migrations"); err != nil {
+			log.Fatalf("apply database migrations: %v", err)
+		}
+		log.Print("database migrations complete")
+		return
+	}
 
 	if *runRemindersOnce {
 		from, err := mail.ParseAddress(cfg.ResendFromEmail)

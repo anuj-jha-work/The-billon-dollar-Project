@@ -43,6 +43,10 @@ export interface UserSettings {
   reply_to_email: string;
   brand_color: string;
   plan: string;
+  workspace_id: string;
+  billing_ready: boolean;
+  billing_profile: boolean;
+  can_checkout: boolean;
 }
 
 interface APIError {

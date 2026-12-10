@@ -7,25 +7,32 @@ import (
 )
 
 type userSettings struct {
-	Email        string `json:"email"`
-	BusinessName string `json:"business_name"`
-	ReplyToEmail string `json:"reply_to_email"`
-	BrandColor   string `json:"brand_color"`
-	Plan         string `json:"plan"`
+	Email          string `json:"email"`
+	BusinessName   string `json:"business_name"`
+	ReplyToEmail   string `json:"reply_to_email"`
+	BrandColor     string `json:"brand_color"`
+	Plan           string `json:"plan"`
+	WorkspaceID    string `json:"workspace_id"`
+	BillingReady   bool   `json:"billing_ready"`
+	BillingProfile bool   `json:"billing_profile"`
+	CanCheckout    bool   `json:"can_checkout"`
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	var settings userSettings
 	err := s.db.QueryRow(r.Context(), `
-SELECT email, business_name, reply_to_email, brand_color, plan::text
+SELECT email, business_name, reply_to_email, brand_color, plan::text, id::text,
+       stripe_billing_customer_id IS NOT NULL,
+       plan = 'TRIAL' AND COALESCE(stripe_subscription_status, '') IN ('', 'canceled', 'incomplete_expired')
 FROM users WHERE id = $1`, userIDFromContext(r.Context())).Scan(
 		&settings.Email, &settings.BusinessName, &settings.ReplyToEmail,
-		&settings.BrandColor, &settings.Plan,
+		&settings.BrandColor, &settings.Plan, &settings.WorkspaceID, &settings.BillingProfile, &settings.CanCheckout,
 	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "settings_failed", "Unable to load profile settings.")
 		return
 	}
+	settings.BillingReady = s.stripeBilling != nil
 	writeJSON(w, http.StatusOK, settings)
 }
 

@@ -19,17 +19,16 @@ import (
 const stripeSignatureTolerance = 5 * time.Minute
 
 type stripeEvent struct {
-	ID   string `json:"id"`
-	Type string `json:"type"`
-	Data struct {
-		Object struct {
-			ID string `json:"id"`
-		} `json:"object"`
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	LiveMode bool   `json:"livemode"`
+	Data     struct {
+		Object json.RawMessage `json:"object"`
 	} `json:"data"`
 }
 
 func (s *Server) stripeWebhook(w http.ResponseWriter, r *http.Request) {
-	if s.stripeSecret == "" {
+	if s.stripeSecret == "" && s.stripeTestSecret == "" {
 		writeError(w, http.StatusServiceUnavailable, "webhook_not_configured", "Stripe webhook is not configured.")
 		return
 	}
@@ -40,7 +39,11 @@ func (s *Server) stripeWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_webhook_body", "Unable to read webhook request.")
 		return
 	}
-	if !verifyStripeSignature(payload, r.Header.Get("Stripe-Signature"), s.stripeSecret, time.Now()) {
+	signature := r.Header.Get("Stripe-Signature")
+	now := time.Now()
+	primarySignature := verifyStripeSignature(payload, signature, s.stripeSecret, now)
+	testSignature := verifyStripeSignature(payload, signature, s.stripeTestSecret, now)
+	if !primarySignature && !testSignature {
 		writeError(w, http.StatusUnauthorized, "invalid_webhook_signature", "Stripe signature is invalid or expired.")
 		return
 	}
@@ -50,16 +53,40 @@ func (s *Server) stripeWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_webhook_event", "Stripe event payload is invalid.")
 		return
 	}
-	if event.Type != "invoice.paid" {
+	if (event.LiveMode && !primarySignature) || (!event.LiveMode && s.stripeTestSecret != "" && !testSignature) {
+		writeError(w, http.StatusUnauthorized, "invalid_webhook_signature", "Stripe signature does not match this event mode.")
+		return
+	}
+	switch event.Type {
+	case "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted",
+		"customer.subscription.paused", "customer.subscription.resumed":
+		if event.LiveMode {
+			writeJSON(w, http.StatusOK, map[string]string{"status": "ignored"})
+			return
+		}
+		s.stripeSubscriptionEvent(w, r, event)
+		return
+	}
+	if event.Type != "invoice.paid" && event.Type != "invoice.finalized" {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored"})
 		return
 	}
-	if event.Data.Object.ID == "" {
-		writeError(w, http.StatusBadRequest, "invalid_webhook_event", "Stripe invoice ID is missing.")
+	var invoice stripeInvoice
+	if err := json.Unmarshal(event.Data.Object, &invoice); err != nil || invoice.ID == "" {
+		writeError(w, http.StatusBadRequest, "invalid_webhook_event", "Stripe invoice details are missing.")
 		return
 	}
 
-	if err := s.applyStripeInvoicePaid(r.Context(), event); err != nil {
+	outcome, err := s.processStripeInvoice(r.Context(), event, invoice)
+	if err != nil {
+		if errors.Is(err, errStripeInvoiceDetails) {
+			writeError(w, http.StatusBadRequest, "invalid_stripe_invoice", err.Error())
+			return
+		}
+		if errors.Is(err, errStripeInvoiceNumberConflict) {
+			writeError(w, http.StatusConflict, "duplicate_invoice", err.Error())
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "invoice_mapping_not_found", "No app invoice is mapped to this Stripe invoice.")
 			return
@@ -67,10 +94,10 @@ func (s *Server) stripeWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "webhook_processing_failed", "Unable to process Stripe event.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "processed"})
+	writeJSON(w, http.StatusOK, map[string]string{"status": outcome})
 }
 
-func (s *Server) applyStripeInvoicePaid(ctx context.Context, event stripeEvent) error {
+func (s *Server) applyInvoicePaid(ctx context.Context, provider, externalID, eventID string) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -81,20 +108,27 @@ func (s *Server) applyStripeInvoicePaid(ctx context.Context, event stripeEvent) 
 	if err := tx.QueryRow(ctx, `
 SELECT id::text
 FROM invoices
-WHERE external_source = 'STRIPE' AND external_invoice_id = $1
-FOR UPDATE`, event.Data.Object.ID).Scan(&invoiceID); err != nil {
+WHERE external_source = $1 AND external_invoice_id = $2
+FOR UPDATE`, provider, externalID).Scan(&invoiceID); err != nil {
 		return err
 	}
 
+	if err := markInvoicePaidFromEvent(ctx, tx, invoiceID, provider, eventID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func markInvoicePaidFromEvent(ctx context.Context, tx pgx.Tx, invoiceID, provider, eventID string) error {
 	tag, err := tx.Exec(ctx, `
 INSERT INTO billing_webhook_events (provider, event_id)
-VALUES ('STRIPE', $1)
-ON CONFLICT (provider, event_id) DO NOTHING`, event.ID)
+VALUES ($1, $2)
+ON CONFLICT (provider, event_id) DO NOTHING`, provider, eventID)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return tx.Commit(ctx)
+		return nil
 	}
 
 	if _, err := tx.Exec(ctx, `
@@ -109,7 +143,7 @@ SET status = 'CANCELLED', updated_at = NOW()
 WHERE invoice_id = $1 AND status = 'QUEUED'`, invoiceID); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 func verifyStripeSignature(payload []byte, header, secret string, now time.Time) bool {

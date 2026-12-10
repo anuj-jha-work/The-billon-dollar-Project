@@ -16,6 +16,9 @@ type Config struct {
 	ClerkJWKSURL              string
 	ClerkIssuer               string
 	StripeWebhookSecret       string
+	StripeTestWebhookSecret   string
+	StripeBillingKey          string
+	StripeProPriceID          string
 	RazorpayWebhookSecret     string
 	LemonSqueezyWebhookSecret string
 }
@@ -41,6 +44,9 @@ func Load() (Config, error) {
 		ClerkJWKSURL:              getenv("CLERK_JWKS_URL", ""),
 		ClerkIssuer:               getenv("CLERK_ISSUER", ""),
 		StripeWebhookSecret:       getenv("STRIPE_WEBHOOK_SECRET", ""),
+		StripeTestWebhookSecret:   getenv("STRIPE_TEST_WEBHOOK_SECRET", ""),
+		StripeBillingKey:          getenv("STRIPE_API_KEY", ""),
+		StripeProPriceID:          getenv("STRIPE_PRO_PRICE_ID", ""),
 		RazorpayWebhookSecret:     getenv("RAZORPAY_WEBHOOK_SECRET", ""),
 		LemonSqueezyWebhookSecret: getenv("LEMONSQUEEZY_WEBHOOK_SECRET", ""),
 	}, nil
